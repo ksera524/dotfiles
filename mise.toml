@@ -82,6 +82,8 @@ fish = true
 "~/.ssh/config" = { permissions = "0600" }
 "~/.ssh/authorized_keys" = { permissions = "0600" }
 "~/.config/dotfiles/vscode/extensions.json" = { source = ".vscode/extensions.json" }
+# Merge only the MCP servers; Claude Code keeps its own state in ~/.claude.json.
+"~/.claude.json/mcp" = { source = "claude/mcp.json", merge = true }
 "~/.config/Code/User/settings.json" = { source = ".vscode/settings.json", variants = [{ os = "linux" }, { os = "macos", target = "~/Library/Application Support/Code/User/settings.json" }] }
 "~/.config/Code/User/extensions.json" = { source = ".vscode/extensions.json", variants = [{ os = "linux" }, { os = "macos", target = "~/Library/Application Support/Code/User/extensions.json" }] }
 "~/.vscode-server/data/Machine/settings.json" = { source = ".vscode/settings.json", variants = [{ os = "linux" }] }
