@@ -1,6 +1,7 @@
 [env]
 LANG = "C.UTF-8"
 LC_ALL = "C.UTF-8"
-BROWSER = "{% if env.WSL_DISTRO_NAME | default(value='') %}{{ exec(command='command -v wslview || echo xdg-open') }}{% else %}xdg-open{% endif %}"
+# Restrict the lookup to Linux directories so mise does not scan slow /mnt/c PATH entries.
+BROWSER = "{% if env.WSL_DISTRO_NAME | default(value='') %}{{ exec(command='PATH=/usr/bin:/bin:/usr/local/bin command -v wslview || echo xdg-open') }}{% else %}xdg-open{% endif %}"
 CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER = "clang"
 RUSTFLAGS = "-C link-arg=-fuse-ld=mold"

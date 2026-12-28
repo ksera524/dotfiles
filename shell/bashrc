@@ -5,6 +5,250 @@ export HISTFILESIZE=20000
 export HISTCONTROL=ignoreboth:erasedups
 shopt -s histappend checkwinsize
 
+# mise activation and hook-env are cached under ~/.cache/dotfiles so shells do
+# not spawn mise on every startup or prompt. On WSL, /mnt/c entries are hidden
+# while mise runs because resolving them is very slow.
+__dotfiles_mise_has_project() {
+  local dir="$PWD" name
+  while :; do
+    for name in mise.toml .mise.toml mise.local.toml .tool-versions; do
+      if [ -f "$dir/$name" ]; then
+        return 0
+      fi
+    done
+    if [ "$dir" = / ] || [ -z "$dir" ]; then
+      break
+    fi
+    dir="${dir%/*}"
+    if [ -z "$dir" ]; then
+      dir=/
+    fi
+  done
+  return 1
+}
+
+__dotfiles_mise_configs_fresh() {
+  local ref="$1" confd="$HOME/.config/mise/conf.d" f dir name
+  for f in \
+    "$HOME/.config/mise/config.toml" \
+    "$HOME/.config/mise/config.local.toml" \
+    "$HOME/.config/mise/miserc.local.toml" \
+    "$HOME/.config/mise/miserc.toml" \
+    "$HOME/.config/mise/conf.d/dotfiles/shell/bashrc" \
+    "$confd"/*.toml "$confd"/*/*.toml "$confd"/*/*/*.toml; do
+    if [ -f "$f" ] && [ "$f" -nt "$ref" ]; then
+      return 1
+    fi
+  done
+  dir="$PWD"
+  while :; do
+    for name in mise.toml .mise.toml mise.local.toml .tool-versions; do
+      f="$dir/$name"
+      if [ -f "$f" ] && [ "$f" -nt "$ref" ]; then
+        return 1
+      fi
+    done
+    if [ "$dir" = / ] || [ -z "$dir" ]; then
+      break
+    fi
+    dir="${dir%/*}"
+    if [ -z "$dir" ]; then
+      dir=/
+    fi
+  done
+  f="$HOME/.local/bin/mise"
+  if [ -f "$f" ] && [ "$f" -nt "$ref" ]; then
+    return 1
+  fi
+  return 0
+}
+
+__dotfiles_mise_cache_valid() {
+  local cache="$1" p pwd wsl
+  [ -f "$cache" ] && [ -f "$cache.path" ] && [ -f "$cache.pwd" ] || return 1
+  read -r p < "$cache.path" || return 1
+  [ "$p" = "$__DOTFILES_MISE_BASE" ] || return 1
+  read -r pwd < "$cache.pwd" || return 1
+  [ "$pwd" = "$PWD" ] || return 1
+  wsl=""
+  if [ -f "$cache.wsl" ]; then
+    read -r wsl < "$cache.wsl" || true
+  fi
+  [ "$wsl" = "${WSL_DISTRO_NAME:-}" ] || return 1
+  __dotfiles_mise_configs_fresh "$cache" || return 1
+  return 0
+}
+
+__dotfiles_mise_compute_base() {
+  local data_dir="${MISE_DATA_DIR:-$HOME/.local/share/mise}" p out="" entry win=""
+  local -a parts=()
+  IFS=: read -r -a parts <<< "${PATH:-}"
+  for p in "${parts[@]}"; do
+    case "$p" in
+      ""|/mnt/c/*) continue ;;
+    esac
+    if [ "$p" = "$data_dir/shims" ] || [[ "$p" == "$data_dir/installs/"* ]]; then
+      continue
+    fi
+    case "$p" in
+      "$HOME/.local/bin"|"$HOME/.cargo/bin"|"$HOME/go/bin") continue ;;
+    esac
+    case ":$out:" in *":$p:"*) continue ;; esac
+    if [ -n "$out" ]; then out+=":$p"; else out="$p"; fi
+  done
+  for p in "${parts[@]}"; do
+    case "$p" in
+      /mnt/c/*)
+        printf -v entry '%q' "$p"
+        if [ -n "$win" ]; then win+=":$entry"; else win="$entry"; fi
+        ;;
+    esac
+  done
+  __DOTFILES_MISE_BASE="$out"
+  __DOTFILES_MISE_WIN="$win"
+}
+
+__dotfiles_mise_wrapper() {
+  local cmd="${1:-}"
+  local cache_dir="$HOME/.cache/dotfiles"
+  local cache="$cache_dir/mise-activate.bash"
+  local stamp="$cache_dir/mise-activate.bash.stamp"
+
+  if [ "$cmd" = activate ]; then
+    if [[ " $* " == *" --shims "* ]]; then
+      local shims="${MISE_DATA_DIR:-$HOME/.local/share/mise}/shims"
+      printf 'case ":$PATH:" in *":%s:"*) ;; *) export PATH="%s:$PATH" ;; esac\n' "$shims" "$shims"
+      return 0
+    fi
+    __dotfiles_mise_compute_base
+    if __dotfiles_mise_cache_valid "$cache"; then
+      local content=""
+      content="$(<"$cache")"
+      printf '%s\n' "$content"
+      if [ -n "$__DOTFILES_MISE_WIN" ]; then
+        printf 'export PATH="$PATH":%s\n' "$__DOTFILES_MISE_WIN"
+        printf 'if [ -n "${__MISE_ORIG_PATH:-}" ]; then export __MISE_ORIG_PATH="$__MISE_ORIG_PATH":%s; fi\n' "$__DOTFILES_MISE_WIN"
+      fi
+      return 0
+    fi
+    command mkdir -p "$cache_dir"
+    local act hook project=0 mise_bin saved_path="$PATH" saved_orig="${__MISE_ORIG_PATH-}" had_orig=0
+    if [ -n "${__MISE_ORIG_PATH+x}" ]; then
+      had_orig=1
+    fi
+    mise_bin="$(type -P mise)"
+    __dotfiles_mise_has_project && project=1
+    PATH="$__DOTFILES_MISE_BASE"
+    export PATH
+    export __MISE_ORIG_PATH="$PATH"
+    act="$("$mise_bin" activate bash)"
+    hook="$("$mise_bin" hook-env --force --shell-pid $$ -s bash)"
+    local cmd_status=$?
+    PATH="$saved_path"
+    export PATH
+    if [ "$had_orig" -eq 1 ]; then
+      __MISE_ORIG_PATH="$saved_orig"
+      export __MISE_ORIG_PATH
+    else
+      unset __MISE_ORIG_PATH
+    fi
+    act="${act//$'\t_mise_hook --force'/:}"
+    {
+      printf '%s\n' "$act"
+      printf '%s\n' "$hook"
+      printf 'mise() { __dotfiles_mise_wrapper "$@"; }\n'
+      printf '__DOTFILES_MISE_PWD=%q\n__DOTFILES_MISE_PROJECT=%s\n' "$PWD" "$project"
+    } > "$cache"
+    printf '%s\n' "$__DOTFILES_MISE_BASE" > "$cache.path"
+    printf '%s\n' "$PWD" > "$cache.pwd"
+    printf '%s\n' "${WSL_DISTRO_NAME:-}" > "$cache.wsl"
+    : > "$stamp"
+    content="$(<"$cache")"
+    printf '%s\n' "$content"
+    if [ -n "$__DOTFILES_MISE_WIN" ]; then
+      printf 'export PATH="$PATH":%s\n' "$__DOTFILES_MISE_WIN"
+      printf 'if [ -n "${__MISE_ORIG_PATH:-}" ]; then export __MISE_ORIG_PATH="$__MISE_ORIG_PATH":%s; fi\n' "$__DOTFILES_MISE_WIN"
+    fi
+    return "$cmd_status"
+  fi
+
+  if [ "$cmd" = hook-env ]; then
+    local force=0 arg
+    for arg in "$@"; do
+      if [ "$arg" = "--force" ]; then
+        force=1
+      fi
+    done
+    if [ "$force" -eq 0 ]; then
+      local pwd_changed=1 has_project=0 had_project=0 fresh=0
+      if [ "${__DOTFILES_MISE_PWD:-}" = "$PWD" ]; then
+        pwd_changed=0
+      fi
+      __dotfiles_mise_has_project && has_project=1
+      if [ "${__DOTFILES_MISE_PROJECT:-0}" = "1" ]; then
+        had_project=1
+      fi
+      if [ -f "$stamp" ] && __dotfiles_mise_configs_fresh "$stamp"; then
+        fresh=1
+      fi
+      if [ "$fresh" -eq 1 ] && [ "$has_project" -eq "$had_project" ]; then
+        if [ "$pwd_changed" -eq 0 ]; then
+          return 0
+        fi
+        printf '__DOTFILES_MISE_PWD=%q\n' "$PWD"
+        return 0
+      fi
+    fi
+    __dotfiles_mise_compute_base
+    local mise_bin saved_path="$PATH" saved_orig="${__MISE_ORIG_PATH-}" had_orig=0
+    if [ -n "${__MISE_ORIG_PATH+x}" ]; then
+      had_orig=1
+    fi
+    mise_bin="$(type -P mise)"
+    PATH="$__DOTFILES_MISE_BASE"
+    export PATH
+    export __MISE_ORIG_PATH="$PATH"
+    "$mise_bin" "$@"
+    local cmd_status=$?
+    PATH="$saved_path"
+    export PATH
+    if [ "$had_orig" -eq 1 ]; then
+      __MISE_ORIG_PATH="$saved_orig"
+      export __MISE_ORIG_PATH
+    else
+      unset __MISE_ORIG_PATH
+    fi
+    if [ "$cmd_status" -eq 0 ] && [ -n "$__DOTFILES_MISE_WIN" ]; then
+      printf 'export PATH="$PATH":%s\n' "$__DOTFILES_MISE_WIN"
+    fi
+    local project=0
+    __dotfiles_mise_has_project && project=1
+    printf '__DOTFILES_MISE_PWD=%q\n__DOTFILES_MISE_PROJECT=%s\n' "$PWD" "$project"
+    if [ ! -d "$cache_dir" ]; then
+      command mkdir -p "$cache_dir"
+    fi
+    if [ "$cmd_status" -eq 0 ]; then
+      : > "$stamp"
+    fi
+    return "$cmd_status"
+  fi
+
+  case "$cmd" in
+    deactivate|shell|sh)
+      if [[ " $* " != *" --help "* ]] && [[ " $* " != *" -h "* ]]; then
+        eval "$(command mise "$@")"
+        return
+      fi
+      command mise "$@"
+      ;;
+    *)
+      command mise "$@"
+      ;;
+  esac
+}
+
+mise() { __dotfiles_mise_wrapper "$@"; }
+
 ghq-cd() {
   local dest
   dest="$(ghq list -p | fzf --prompt='ghq> ' --height=40% --reverse)"

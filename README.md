@@ -137,7 +137,7 @@ mise bootstrap --from https://github.com/ksera524/dotfiles.git \
 
 Bash / Fish に残すのは履歴設定、Fish 固有の abbreviation、プロンプト、シェル自身を操作する関数です。共通 alias は `mise/aliases.toml` の `[shell_alias]` に集約しています。
 
-起動ファイルへの共有設定の読み込みは `[dotfiles]` の部分編集、activation は `[bootstrap.mise_shell_activate]` に任せます。mise 起動前に必要な PATH だけを先頭に追加します。ログイン設定では `.bash_login` / `.profile` を引き継ぎ、既存設定が `.bashrc` を読み込んだ場合は追加で読み込みません。`.profile` と `.bashrc` の読み込み済み印はシェルプロセス単位なので、子 Bash でも初期化されます。Bash のログインシェルには標準機能で shims が入り、非対話処理でプロジェクトに応じたツールを選べます。非対話処理でも mise の環境変数が必要な場合は `mise exec -- <command>` を使います。
+起動ファイルへの共有設定の読み込みは `[dotfiles]` の部分編集、activation は `[bootstrap.mise_shell_activate]` に任せます。mise 起動前に必要な PATH だけを先頭に追加します。Bash / Fish の `mise` ラッパーは activation と hook-env の結果を `~/.cache/dotfiles` にキャッシュし、mise 設定やシェル設定の変更時に再生成します。ログイン設定では `.bash_login` / `.profile` を引き継ぎ、既存設定が `.bashrc` を読み込んだ場合は追加で読み込みません。`.profile` と `.bashrc` の読み込み済み印はシェルプロセス単位なので、子 Bash でも初期化されます。Bash のログインシェルと非対話の Fish には標準機能で shims が入り、非対話処理でプロジェクトに応じたツールを選べます。非対話処理でも mise の環境変数が必要な場合は `mise exec -- <command>` を使います。
 
 この PR の旧構成を適用済みの場合は、`~/.bashrc`・`~/.bash_profile`・`~/.config/fish/config.fish` のリポジトリへのリンクを退避してから再適用してください。部分編集先が共有ファイルを指したままにならないようにします。
 

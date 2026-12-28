@@ -53,7 +53,8 @@ pre-packages = '"{{ mise_bin }}" -C "{{ config_root }}" run --skip-tools bootstr
 
 [bootstrap.mise_shell_activate]
 bash = true
-fish = true
+# Interactive fish gets full activation; non-interactive shells only need shims.
+fish = "auto"
 
 [dotfiles]
 # conf.d folders retain relative source paths and load tools in every directory.
